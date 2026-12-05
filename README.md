@@ -20,7 +20,7 @@ It is a plain website (HTML, CSS and JavaScript). No server, no build step, no m
 
 ## Updating files
 
-After uploading changed files, open `index.html` on GitHub and change every `?v=8` to the next number (`?v=9`, and so on). This makes browsers load the new files instead of saved copies.
+After uploading changed files, open `index.html` on GitHub and change every `?v=9` to the next number (`?v=10`, and so on). This makes browsers load the new files instead of saved copies.
 
 ## 1. Put it on GitHub
 
@@ -28,6 +28,55 @@ After uploading changed files, open `index.html` on GitHub and change every `?v=
 2. Upload every file and folder here, keeping the folder structure, including the empty `.nojekyll` file.
 3. In the repository go to **Settings → Pages**. Under *Build and deployment*, choose **Deploy from a branch**, branch `main`, folder `/ (root)`, and save.
 4. After a minute the portal is live at `https://<your-github-name>.github.io/TCC-Wholesale-Portal/`. It opens in demo mode with sample orders.
+
+## Connect the order sheet
+
+Orders and approval both come from the **TCC Wholesale Orders** sheet:
+
+- **Only approved orders count.** An order counts once its *Status* is
+  **Deposit Received, In Production, Shipped or Delivered**. Orders that are
+  New, Reviewing, Invoiced, On Hold or Cancelled are ignored by the portal.
+  (To change this, edit `APPROVED_STATUSES` at the top of `Code.gs`.)
+- **Who is approved.** A partner can use the portal once their email is in the
+  *Email* (or *Invoicing Contact*) column of at least one approved order.
+  Anyone else who signs in sees "This email isn't approved yet".
+- **Orders tab: what they see.** Every row with the same *Store* name shows up
+  for everyone at that store, so colleagues with different emails see the
+  same orders. Keep the store name spelled the same on every row.
+- **Order Lines tab: the items.** Each design, SKU and quantity. Photos and
+  product links come from matching the *SKU* to your Shopify products.
+- **Status** shows to partners as: Deposit Received → *Confirmed*;
+  In Production; Shipped → *In transit*; Delivered.
+- **Tracking (optional).** Add a *Tracking Number* column to the Orders tab and
+  the portal shows a tracking link. *Shipped Date* and *Delivered Date*
+  columns are picked up too if you add them.
+
+Never sent to the portal: phone, carrier account, shipping and merchandising
+notes, signatures, resale certificates and Internal Notes.
+
+A small Google Apps Script sits next to the sheet. It checks the partner's
+Shopify sign-in and returns only their store's orders. The sheet stays private.
+
+**Set it up once:**
+
+1. Open the TCC Wholesale Orders sheet, then **Extensions → Apps Script**.
+2. Delete what's in `Code.gs`, paste in the `Code.gs` file from this project, and click **Save**.
+3. Choose `testLookup` in the function menu and click **Run**. Approve the
+   permissions it asks for. The log should show Courtney Cox Interiors' orders.
+4. Click **Deploy → New deployment**. Type: **Web app**. Execute as: **Me**.
+   Who has access: **Anyone**. Click **Deploy** and copy the **Web app URL** (ends in `/exec`).
+5. In `js/config.js`, paste that URL into `orders.serviceUrl` and commit.
+
+"Anyone" is needed so the portal can reach the script. It still returns nothing
+without a valid Shopify sign-in for an email on an approved order.
+
+**Keeping it working:**
+
+- Don't rename the tabs or the row 1 headers (the order form relies on them too).
+- After editing the script, use **Deploy → Manage deployments → Edit → New version**
+  so the same URL keeps working.
+- If a SKU in the sheet is written differently from Shopify, add it to
+  `orders.skuAliases` in `js/config.js`.
 
 ## 2. Connect Shopify
 
@@ -57,6 +106,11 @@ In Shopify admin → **Online Store → Navigation**, add a "Retail partners" li
 Optional: to use `portal.theclearlycollective.com`, add a `CNAME` file containing that address, set it under **Settings → Pages → Custom domain**, add the CNAME record at your domain provider, and update the Callback URI, JavaScript origin and Logout URI in Shopify to match.
 
 ## 5. Approval (who can get in)
+
+Approval now comes from the Orders tab of the order sheet (`approval.mode: 'sheet'`).
+The Shopify *Portal approved* field below is only used if you switch the mode to
+`'metafield'` or `'either'`.
+
 
 `approval.mode: 'none'` lets any signed-in customer in. They only ever see their own orders, but they also see the offers page.
 

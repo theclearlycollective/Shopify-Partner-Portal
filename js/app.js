@@ -10,7 +10,11 @@
   const money = m => m ? Number(m.amount).toLocaleString('en-US', { style: 'currency', currency: m.currencyCode || 'USD' }) : '';
   const date = (d, long) => d ? new Date(d).toLocaleDateString('en-US', long ? { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' }) : '';
   const img = (url, alt, cls) => url ? '<img class="' + (cls || 'ph') + '" src="' + esc(url) + '" alt="' + esc(alt) + '" loading="lazy">' : '<div class="' + (cls || 'ph') + ' ph-empty"></div>';
-  const statusTag = o => '<span class="st st-' + o.status.toLowerCase() + '">' + (o.status === 'Shipped' ? 'In transit' : o.status === 'Fulfilled' ? 'Delivered' : 'Processing') + '</span>';
+  const STATUS = { 'Received': ['processing', 'Received'], 'Confirmed': ['processing', 'Confirmed'], 'In production': ['production', 'In production'], 'On hold': ['processing', 'On hold'], 'Shipped': ['shipped', 'In transit'], 'Delivered': ['fulfilled', 'Delivered'], 'Cancelled': ['fulfilled', 'Cancelled'] };
+  const statusTag = o => { const s = STATUS[o.status] || STATUS.Received; return '<span class="st st-' + s[0] + '">' + s[1] + '</span>'; };
+  const placed = o => o.date ? 'Placed ' + date(o.date) : 'Date to be confirmed';
+  const pieceText = n => n ? n + ' piece' + (n === 1 ? '' : 's') : '';
+  const orderHref = o => '#/orders/' + encodeURIComponent(o.key);
   const ordersIn = () => state.buyer.orders.filter(o => o.inProgress);
   const ordersPast = () => state.buyer.orders.filter(o => !o.inProgress);
 
@@ -24,15 +28,21 @@
       '<div class="topbar"><span>' + esc(state.buyer.email) + '</span><button type="button" class="linkish" data-act="signout">Sign out</button></div>' +
       '<nav class="nav" aria-label="Portal">' + tabs.map(t => '<a href="' + t[1] + '"' + (t[0] === active ? ' aria-current="page"' : '') + '>' + t[0] + '</a>').join('') + '</nav>';
   }
+  function rowNote(o) {
+    return [placed(o), pieceText(o.pieces)].filter(Boolean).join(' · ');
+  }
   function orderRow(o) {
-    return '<a class="row" href="#/orders/' + encodeURIComponent(o.name.replace('#', '')) + '"><div><div class="id">' + esc(o.name) + '</div><div class="note">Placed ' + date(o.date) + ' · ' + o.pieces + ' pieces</div></div><div>' + statusTag(o) + '</div><div class="tot">' + money(o.total) + '</div></a>';
+    return '<a class="row" href="' + orderHref(o) + '"><div><div class="id">' + esc(o.name) + '</div><div class="note">' + esc(rowNote(o)) + '</div></div><div>' + statusTag(o) + '</div><div class="tot">' + money(o.total) + '</div></a>';
   }
   function reorderButton(o, cls) {
-    const u = window.PortalData.reorderUrl(o);
-    return u ? '<a class="btn ' + (cls || 's') + '" href="' + esc(u) + '" target="_blank" rel="noopener">Add entire order to cart</a>' : '';
+    if (!o.items.length) return '';
+    return '<a class="btn ' + (cls || 's') + '" href="' + esc(window.PortalData.reorderUrl(o)) + '">Request a reorder</a>';
   }
   function pastRow(o) {
-    return '<div class="row past"><div><div class="id">' + esc(o.name) + '</div><div class="note">Placed ' + date(o.date) + ' · ' + o.pieces + ' pieces</div></div><div>' + statusTag(o) + '</div><div class="acts"><div class="tot">' + money(o.total) + '</div>' + reorderButton(o) + '<a class="link" href="#/orders/' + encodeURIComponent(o.name.replace('#', '')) + '">View order</a></div></div>';
+    return '<div class="row past"><div><div class="id">' + esc(o.name) + '</div><div class="note">' + esc(rowNote(o)) + '</div></div><div>' + statusTag(o) + '</div><div class="acts"><div class="tot">' + money(o.total) + '</div>' + reorderButton(o) + '<a class="link" href="' + orderHref(o) + '">View order</a></div></div>';
+  }
+  function ordersNotice() {
+    return state.buyer.ordersError ? '<p class="err" role="alert" style="margin:0 0 18px">We couldn’t load your orders right now. Please try again later, or write to <a href="mailto:' + esc(C.shop.contactEmail) + '">' + esc(C.shop.contactEmail) + '</a>.</p>' : '';
   }
   function offerBanner(o) {
     const body = '<div class="c-body"><p class="eye">' + esc(o.eyebrow) + '</p><h2 class="h2">' + esc(o.title) + '</h2><p>' + esc(o.text) + '</p>' + (o.note ? '<p class="note">' + esc(o.note) + '</p>' : '') + (o.link ? '<p><a class="link" href="' + esc(o.link) + '" target="_blank" rel="noopener">Shop now</a></p>' : '') + '</div>';
@@ -40,14 +50,15 @@
   }
 
   // Small pictures of the items this partner ordered most recently.
+  // Each picture opens that product on the website.
   function recentStrip() {
     const seen = new Set(), tiles = [];
     for (const o of state.buyer.orders) {
       for (const i of o.items) {
-        const k = i.variantId || i.title;
-        if (seen.has(k) || !i.image) continue;
-        seen.add(k);
-        tiles.push('<a class="mini" href="#/orders/' + encodeURIComponent(o.name.replace('#', '')) + '"><img src="' + esc(i.image) + '" alt="" loading="lazy"><span class="mt">' + esc(i.title) + '</span><span class="md">' + i.qty + ' in ' + esc(o.name) + ' · ' + date(o.date) + '</span></a>');
+        if (seen.has(i.sku) || !i.image) continue;
+        seen.add(i.sku);
+        const inner = '<img src="' + esc(i.image) + '" alt="" loading="lazy"><span class="mt">' + esc(i.title) + '</span><span class="md">' + esc([o.name, o.date ? date(o.date) : ''].filter(Boolean).join(' · ')) + '</span>';
+        tiles.push(i.url ? '<a class="mini" href="' + esc(i.url) + '" target="_blank" rel="noopener">' + inner + '</a>' : '<div class="mini">' + inner + '</div>');
         if (tiles.length === 6) break;
       }
       if (tiles.length === 6) break;
@@ -73,9 +84,9 @@
   function tierInfo() {
     const c = C.collector, b = state.buyer;
     const yearAgo = Date.now() - 365 * 864e5;
-    const recent = b.orders.filter(o => new Date(o.date) >= yearAgo && o.status !== 'Processing');
+    const recent = b.orders.filter(o => o.shipped && new Date(o.shippedAt || o.deliveredAt || o.date || 0) >= yearAgo);
     const count = recent.length;
-    const spend = recent.reduce((n, o) => n + Number(o.total ? o.total.amount : 0), 0);
+    const spend = recent.reduce((n, o) => n + Number(o.value ? o.value.amount : 0), 0);
     const byId = id => c.tiers.find(t => t.id === id);
     let id = 'studio';
     if (b.tierOverride && byId(b.tierOverride)) id = b.tierOverride;
@@ -120,13 +131,13 @@
       return header('Home') + '<div class="hero"><div class="who"><p class="eye">Welcome back</p><h1 class="h1 left">' + esc(b.company) + '</h1><p class="partner left">Exclusive partner of The Clearly Collective</p>' + (b.place ? '<p class="place">' + esc(b.place) + '</p>' : '') + '</div>' + statusCard() + '</div>' +
         '<dl class="facts"><div><dt>Open orders</dt><dd>' + open.length + '</dd></div><div><dt>Last order</dt><dd>' + (last ? date(last.date) : '—') + '</dd></div><div><dt>Orders to date</dt><dd>' + b.orders.length + '</dd></div></dl>' +
         '<div class="gap">' + dropsSection() + '</div>' +
-        recentStrip() + '<h3 class="h3">In progress</h3>' + (open.length ? open.map(orderRow).join('') : '<p class="note">No open orders right now.</p>') +
+        recentStrip() + '<h3 class="h3">In progress</h3>' + ordersNotice() + (open.length ? open.map(orderRow).join('') : '<p class="note">No open orders right now.</p>') +
         duo() +
         (featured ? '<h3 class="h3">For you</h3>' + offerBanner(featured) : '') + newsletter();
     },
     orders() {
       const tab = state.ordersTab, open = ordersIn(), past = ordersPast();
-      return header('Orders') + '<h1 class="h1">Orders</h1>' + recentStrip() + '<div class="tabs" style="margin-top:34px"><button type="button" data-tab="progress" aria-pressed="' + (tab === 'progress') + '">In progress (' + open.length + ')</button><button type="button" data-tab="past" aria-pressed="' + (tab === 'past') + '">Past orders (' + past.length + ')</button></div>' +
+      return header('Orders') + '<h1 class="h1">Orders</h1>' + ordersNotice() + recentStrip() + '<div class="tabs" style="margin-top:34px"><button type="button" data-tab="progress" aria-pressed="' + (tab === 'progress') + '">In progress (' + open.length + ')</button><button type="button" data-tab="past" aria-pressed="' + (tab === 'past') + '">Past orders (' + past.length + ')</button></div>' +
         (tab === 'progress' ? (open.length ? open.map(orderRow).join('') : '<p class="note c">No open orders.</p>') : (past.length ? past.map(pastRow).join('') : '<p class="note c">No past orders yet.</p>')) +
         duo();
     },
@@ -142,14 +153,21 @@
         '<p class="note" style="margin-top:20px">Questions about your tier? Write to <a href="mailto:' + esc(C.shop.contactEmail) + '">' + esc(C.shop.contactEmail) + '</a>.</p>';
     },
     order(ref) {
-      const o = state.buyer.orders.find(x => x.name.replace('#', '') === ref);
+      const o = state.buyer.orders.find(x => x.key === ref);
       if (!o) return header('Orders') + '<h1 class="h1">Order not found</h1><p class="c"><a class="link" href="#/orders">Back to orders</a></p>';
-      const trk = o.tracking.length ? o.tracking.map(t => '<div class="row"><div class="id">' + esc(t.company || 'Carrier') + '</div><div>' + esc(t.number || '') + '</div><div class="tot">' + (t.url ? '<a class="link" href="' + esc(t.url) + '" target="_blank" rel="noopener">Track package</a>' : '') + '</div></div>').join('') : '<p class="note">Tracking appears here once your order ships.</p>';
-      return header('Orders') + '<p class="c"><a class="link" href="#/orders">Back to orders</a></p><h1 class="h1">' + esc(o.name) + '</h1><p class="lede">Placed ' + date(o.date, true) + ' · ' + statusTag(o) + '</p>' +
-        '<h3 class="h3">Tracking</h3>' + trk + '<h3 class="h3">Items</h3>' +
-        o.items.map(i => '<div class="row"><div><div class="id">' + esc(i.title) + '</div>' + (i.variant && i.variant !== 'Default Title' ? '<div class="note">' + esc(i.variant) + '</div>' : '') + '</div><div>' + i.qty + ' pieces</div><div class="tot">' + money(i.total) + '</div></div>').join('') +
-        '<div class="row total"><div class="id">Total</div><div></div><div class="tot">' + money(o.total) + '</div></div>' +
-        '<div class="pan"><p class="eye c">Buy again</p><p class="note">Add every piece from this order to your cart. You can change quantities there.</p>' + reorderButton(o, '') + '</div>';
+      const trk = !o.tracking.length && o.carrier && o.shipped ? '<p class="note">Shipped with ' + esc(o.carrier) + '. Tracking will appear here when it’s added.</p>' : o.tracking.length ? o.tracking.map(t => '<div class="row"><div class="id">' + esc(t.company || 'Carrier') + '</div><div>' + esc(t.number || '') + '</div><div class="tot">' + (t.url ? '<a class="link" href="' + esc(t.url) + '" target="_blank" rel="noopener">Track package</a>' : '') + '</div></div>').join('') : '<p class="note">Tracking appears here once your order ships.</p>';
+      const dates = [['Shipped', o.shippedAt], ['Expected delivery', o.status === 'Delivered' ? null : o.expectedAt], ['Delivered', o.deliveredAt]]
+        .filter(d => d[1]).map(d => '<div><dt>' + d[0] + '</dt><dd>' + date(d[1]) + '</dd></div>').join('');
+      const items = o.items.map(i => {
+        const pic = i.image ? '<img class="thumb" src="' + esc(i.image) + '" alt="" loading="lazy">' : '<span class="thumb"></span>';
+        const name = i.url ? '<a href="' + esc(i.url) + '" target="_blank" rel="noopener">' + esc(i.title) + '</a>' : esc(i.title);
+        return '<div class="row item"><div class="it">' + pic + '<div><div class="iname">' + name + '</div><div class="note">' + esc([i.sku, i.size].filter(Boolean).join(' · ')) + '</div></div></div><div>' + (i.qty ? pieceText(i.qty) : '') + '</div><div class="tot">' + (i.total ? money(i.total) : '') + '</div></div>';
+      }).join('');
+      return header('Orders') + '<p class="c"><a class="link" href="#/orders">Back to orders</a></p><h1 class="h1">' + esc(o.name) + '</h1><p class="lede">' + esc(o.date ? 'Placed ' + date(o.date, true) : 'Date to be confirmed') + ' · ' + statusTag(o) + '</p>' +
+        (dates ? '<dl class="facts">' + dates + '</dl>' : '') +
+        '<h3 class="h3">Tracking</h3>' + trk + '<h3 class="h3">Items</h3>' + items +
+        '<div class="row total"><div class="id">' + (o.pieces ? pieceText(o.pieces) + ' in this order' : 'Total') + '</div><div></div><div class="tot">' + money(o.total) + '</div></div>' +
+        '<div class="pan"><p class="eye c">Buy again</p><p class="note">Send our team a reorder request with these pieces filled in. We’ll confirm quantities and timing with you.</p>' + reorderButton(o, '') + '</div>';
     },
     offers() {
       return header('Offers') + '<h1 class="h1">Early access and offers</h1>' + C.offers.map(offerBanner).join('');

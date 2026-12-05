@@ -37,10 +37,13 @@ window.PORTAL_CONFIG = {
     alwaysAskForCode: true
   },
 
-  // Who may use the portal. 'none' lets any signed-in customer in.
-  // 'metafield' only lets in customers whose metafield below is "true".
+  // Who may use the portal.
+  //   'none'      any signed-in customer
+  //   'metafield' customers with Portal approved = true in Shopify
+  //   'sheet'     customers whose email is on the Orders tab of the order sheet
+  //   'either'    approved in Shopify OR on the Orders tab
   // See README > Approval before switching this on.
-  approval: { mode: 'metafield', namespace: 'portal', key: 'approved' },
+  approval: { mode: 'sheet', namespace: 'portal', key: 'approved' },
 
   // "What's new in the studio". Each entry is a Shopify collection handle,
   // so photos and pieces update automatically from your catalog.
@@ -51,6 +54,18 @@ window.PORTAL_CONFIG = {
 
   // Partnership application (from the Retail Partnerships page on your site).
   applyUrl: 'https://znsutebz.formester.com/f/PLzHHpKLf',
+
+  // Wholesale orders and approval come from the "TCC Wholesale Orders" sheet
+  // (Orders + Order Lines tabs), through a small Google Apps Script.
+  // See README > "Connect the order sheet".
+  orders: {
+    // Paste the Apps Script web app URL here (ends in /exec).
+    serviceUrl: '',
+    // Show order subtotals and line totals to the partner.
+    showOrderTotals: true,
+    // Sheet SKU -> Shopify SKU, for any SKU that is written differently in the sheet.
+    skuAliases: { NAN38: 'NANB38' }
+  },
 
   // Existing wholesale order form.
   orderFormUrl: 'https://theclearlycollective.github.io/TCC-Wholesale/',
@@ -130,7 +145,7 @@ window.PORTAL_CONFIG = {
     ['Signing in', 'How do I sign in?', 'Enter your email on the sign-in page and we email you a one-time code. There is no password to remember.'],
     ['Signing in', 'Can a colleague use our account?', 'Yes. Ask us to add them as a contact. Each person signs in with their own email.'],
     ['Orders', 'Where can I see where my order is?', 'Open Orders, then In progress, and select an order to see the carrier and tracking number.'],
-    ['Orders', 'How do I reorder a past order?', 'Open Orders, then Past orders, and choose Add entire order to cart. You can change quantities in the cart.'],
+    ['Orders', 'How do I reorder a past order?', 'Open Orders, then Past orders, and choose Request a reorder. It opens an email to our team with the pieces filled in.'],
     ['Orders', 'What if something arrives damaged?', 'Email us with the order number and a photo within 7 days of delivery. We will replace or credit the item.']
   ]
 };

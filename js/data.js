@@ -1,9 +1,12 @@
-// Live data: the buyer's orders (Customer Account API), drops (Storefront API),
-// newsletter signup (Klaviyo) and reorder links (Shopify cart permalinks).
+// Live data: who the partner is (Customer Account API), their wholesale orders
+// (team order sheet via Apps Script), product photos and drops (Storefront API),
+// and newsletter signup (Klaviyo).
 (function () {
   const C = window.PORTAL_CONFIG;
 
-  // ---------- Buyer and orders (Customer Account API) ----------
+  // ---------- Buyer (Customer Account API) ----------
+  // Shopify tells us who the partner is (email, approval, tier).
+  // Their wholesale orders come from the team's order sheet (see below).
   const CUSTOMER_QUERY = `
     query Portal {
       customer {
@@ -11,30 +14,11 @@
         lastName
         emailAddress { emailAddress }
         defaultAddress { company city zoneCode }
-        orders(first: 50) {
-          nodes {
-            id
-            name
-            processedAt
-            totalPrice { amount currencyCode }
-            fulfillments(first: 5) {
-              nodes { createdAt trackingInformation { company number url } }
-            }
-            lineItems(first: 100) {
-              nodes { title variantTitle quantity variantId image { url } totalPrice { amount currencyCode } }
-            }
-          }
-        }
       }
     }`;
 
-  const TIER_QUERY = `
-    query Tier($ns: String!, $key: String!) {
-      customer { metafield(namespace: $ns, key: $key) { value } }
-    }`;
-
-  const APPROVAL_QUERY = `
-    query Approval($ns: String!, $key: String!) {
+  const METAFIELD_QUERY = `
+    query Meta($ns: String!, $key: String!) {
       customer { metafield(namespace: $ns, key: $key) { value } }
     }`;
 
@@ -53,48 +37,190 @@
     return j.data;
   }
 
-  function shapeOrder(o) {
-    const fulfillments = (o.fulfillments && o.fulfillments.nodes) || [];
-    const tracking = [];
-    fulfillments.forEach(f => (f.trackingInformation || []).forEach(t => tracking.push(t)));
-    const shippedAt = fulfillments.length ? fulfillments[fulfillments.length - 1].createdAt : null;
-    const items = (o.lineItems.nodes || []).map(i => ({
-      title: i.title, variant: i.variantTitle, qty: i.quantity, variantId: i.variantId,
-      image: i.image && i.image.url, total: i.totalPrice
-    }));
-    const days = shippedAt ? (Date.now() - new Date(shippedAt)) / 864e5 : 0;
-    let status = 'Processing';
-    if (shippedAt) status = days <= C.inProgressDaysAfterShipping ? 'Shipped' : 'Fulfilled';
+  async function metafield(ns, key) {
+    try {
+      const d = await customerApi(METAFIELD_QUERY, { ns, key });
+      return d.customer.metafield ? String(d.customer.metafield.value).toLowerCase() : null;
+    } catch (e) { console.warn('Metafield not readable', ns, key, e); return null; }
+  }
+
+  // ---------- Orders from the team's sheet (via the Apps Script service) ----------
+  async function loadSheetOrders() {
+    const url = C.orders && C.orders.serviceUrl;
+    if (!url) throw new Error('The order sheet is not connected yet (orders.serviceUrl in js/config.js).');
+    const token = await window.PortalAuth.token();
+    // Sent as plain text so the browser makes a simple request Apps Script accepts.
+    const r = await fetch(url, { method: 'POST', body: JSON.stringify({ token }) });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error === 'not-signed-in' ? 'We could not confirm your sign-in for orders.' : 'The order service had a problem.');
+    return j;
+  }
+
+  // ---------- Product catalog: SKU -> photo, name, product page ----------
+  const CATALOG_QUERY = `
+    query Catalog($after: String) {
+      products(first: 250, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          title handle
+          featuredImage { url }
+          variants(first: 50) { nodes { sku image { url } } }
+        }
+      }
+    }`;
+  let catalogPromise = null;
+  function loadCatalog() {
+    if (catalogPromise) return catalogPromise;
+    catalogPromise = (async () => {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem('tcc-catalog') || 'null');
+        if (cached && Date.now() - cached.at < 3600e3) return cached.map;
+      } catch (e) { /* ignore */ }
+      const map = {};
+      if (!C.shop.storefrontToken) return map;
+      let after = null;
+      for (let page = 0; page < 10; page++) {
+        const d = await storefront(CATALOG_QUERY, { after });
+        d.products.nodes.forEach(p => p.variants.nodes.forEach(v => {
+          const sku = String(v.sku || '').trim().toUpperCase();
+          if (!sku || map[sku]) return;
+          map[sku] = {
+            title: p.title,
+            image: (v.image && v.image.url) || (p.featuredImage && p.featuredImage.url) || '',
+            url: C.shop.siteUrl + '/products/' + p.handle
+          };
+        }));
+        if (!d.products.pageInfo.hasNextPage) break;
+        after = d.products.pageInfo.endCursor;
+      }
+      try { sessionStorage.setItem('tcc-catalog', JSON.stringify({ at: Date.now(), map })); } catch (e) { /* ignore */ }
+      return map;
+    })().catch(e => { console.warn('Catalog failed to load', e); return {}; });
+    return catalogPromise;
+  }
+
+  // ---------- Turning a sheet row into a portal order ----------
+  const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  function parseDate(s) {
+    s = String(s || '').trim();
+    let y, mo, d, m;
+    if ((m = s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})/))) { mo = MONTHS[m[1].toLowerCase()]; d = +m[2]; y = +m[3]; }
+    else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) { mo = +m[1] - 1; d = +m[2]; y = +m[3]; }
+    else return null;
+    if (mo == null || y < 2020 || y > 2035 || mo < 0 || mo > 11 || d < 1 || d > 31) return null;
+    return new Date(y, mo, d).toISOString();
+  }
+  function parseMoney(s) {
+    const n = Number(String(s || '').replace(/[^0-9.\-]/g, ''));
+    return isFinite(n) && n > 0 ? { amount: n, currencyCode: 'USD' } : null;
+  }
+  function niceTitle(t) {
+    return String(t || '').toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase())
+      .replace(/\bOf\b/g, 'of').replace(/\bIn\b/g, 'in').replace(/\bDc\b/g, 'DC').replace(/\bNy\b/g, 'NY').trim();
+  }
+  // Team status (Orders tab) -> what the partner sees.
+  function statusOf(o) {
+    const s = String(o.status || '').toLowerCase();
+    if (/cancel/.test(s)) return 'Cancelled';
+    if (/deliver/.test(s)) return 'Delivered';
+    if (/ship|transit/.test(s)) return 'Shipped';
+    if (/production/.test(s)) return 'In production';
+    if (/hold/.test(s)) return 'On hold';
+    if (/invoice|deposit/.test(s)) return 'Confirmed';
+    return 'Received'; // New, Reviewing, or blank
+  }
+  function guessCarrier(num) {
+    const n = String(num || '').replace(/\s+/g, '');
+    if (/^1Z/i.test(n)) return 'UPS';
+    if (/^\d{20,22}$/.test(n) && n[0] === '9') return 'USPS';
+    if (/^\d{12}$|^\d{15}$/.test(n)) return 'FedEx';
+    if (/^\d{10}$/.test(n)) return 'DHL';
+    return '';
+  }
+  function trackingUrl(carrier, num) {
+    const n = encodeURIComponent(String(num || '').replace(/\s+/g, ''));
+    const c = String(carrier || '').toLowerCase();
+    if (c.includes('ups')) return 'https://www.ups.com/track?tracknum=' + n;
+    if (c.includes('fedex')) return 'https://www.fedex.com/fedextrack/?trknbr=' + n;
+    if (c.includes('usps')) return 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' + n;
+    if (c.includes('dhl')) return 'https://www.dhl.com/us-en/home/tracking.html?tracking-id=' + n;
+    return '';
+  }
+  function shapeSheetOrder(o, catalog) {
+    const aliases = (C.orders && C.orders.skuAliases) || {};
+    const items = (o.lines || []).map(l => {
+      const sku = String(l.sku || '').trim().toUpperCase();
+      const p = catalog[sku] || catalog[aliases[sku]] || null;
+      return {
+        sku,
+        title: l.design || (p ? niceTitle(p.title) : sku),
+        size: l.size || '',
+        image: p ? p.image : '',
+        url: p ? p.url : '',
+        qty: parseInt(String(l.pieces || '').replace(/[^0-9]/g, ''), 10) || null,
+        total: C.orders.showOrderTotals ? parseMoney(l.total) : null
+      };
+    });
+    const pieces = parseInt(String(o.pieces || '').replace(/[^0-9]/g, ''), 10) ||
+      items.reduce((n, i) => n + (i.qty || 0), 0);
+    const status = statusOf(o);
+    // The tracking number decides the carrier. The Carrier column is only used
+    // when the number's format isn't recognized.
+    const carrier = guessCarrier(o.tracking) || o.carrier;
+    const tracking = o.tracking ? [{ company: carrier, number: o.tracking, url: trackingUrl(carrier, o.tracking) }] : [];
     return {
-      id: o.id, name: o.name, date: o.processedAt, total: o.totalPrice,
-      pieces: items.reduce((n, i) => n + i.qty, 0), items, tracking, status,
-      inProgress: status !== 'Fulfilled'
+      key: 'r' + o.row,
+      name: o.orderId || 'Order',
+      date: parseDate(o.submitted),
+      shippedAt: parseDate(o.shipped),
+      expectedAt: parseDate(o.estimated) || parseDate(o.requested),
+      deliveredAt: parseDate(o.delivered),
+      carrier,
+      total: C.orders.showOrderTotals ? parseMoney(o.subtotal) : null,
+      value: parseMoney(o.subtotal),
+      pieces, items, tracking, status,
+      shipped: status === 'Shipped' || status === 'Delivered',
+      inProgress: status !== 'Delivered' && status !== 'Cancelled'
     };
+  }
+  function shapeOrders(rows, catalog) {
+    return rows.map(r => shapeSheetOrder(r, catalog))
+      .sort((a, b) => (b.date ? new Date(b.date) : Infinity) - (a.date ? new Date(a.date) : Infinity) || 0);
   }
 
   async function loadBuyer() {
-    if (C.demoMode) return window.PORTAL_DEMO.buyer();
+    if (C.demoMode) {
+      const demo = window.PORTAL_DEMO.buyer();
+      const catalog = await loadCatalog();
+      demo.orders = shapeOrders(demo.sheetRows, catalog);
+      return demo;
+    }
     const d = await customerApi(CUSTOMER_QUERY);
     const c = d.customer;
+    const catalogP = loadCatalog();
+    let sheet = null, ordersError = '';
+    try { sheet = await loadSheetOrders(); } catch (e) { console.warn(e); ordersError = e.message; }
+
+    const mode = C.approval.mode;
+    const onSheet = !!(sheet && sheet.approved);
     let approved = true;
-    if (C.approval.mode === 'metafield') {
-      const a = await customerApi(APPROVAL_QUERY, { ns: C.approval.namespace, key: C.approval.key });
-      approved = !!(a.customer.metafield && String(a.customer.metafield.value).toLowerCase() === 'true');
+    if (mode === 'metafield' || mode === 'either') {
+      approved = (await metafield(C.approval.namespace, C.approval.key)) === 'true';
+      if (mode === 'either') approved = approved || onSheet;
+    } else if (mode === 'sheet') {
+      approved = onSheet;
+      if (!sheet) throw new Error('We couldn’t check your account just now. Please try again in a few minutes.');
     }
-    let tierOverride = null;
-    try {
-      const m = C.collector.tierMetafield;
-      const t = await customerApi(TIER_QUERY, { ns: m.namespace, key: m.key });
-      tierOverride = t.customer.metafield ? String(t.customer.metafield.value).toLowerCase() : null;
-    } catch (e) { console.warn('Tier metafield not readable', e); }
+    const tierOverride = await metafield(C.collector.tierMetafield.namespace, C.collector.tierMetafield.key);
+
     const addr = c.defaultAddress || {};
-    const orders = c.orders.nodes.map(shapeOrder).sort((a, b) => new Date(b.date) - new Date(a.date));
+    const catalog = await catalogP;
     return {
-      approved,
-      company: addr.company || [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Your shop',
+      approved, tierOverride, ordersError,
+      company: (onSheet && sheet.store) || addr.company || [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Your shop',
       place: [addr.city, addr.zoneCode].filter(Boolean).join(', '),
       email: c.emailAddress ? c.emailAddress.emailAddress : '',
-      orders, tierOverride
+      orders: sheet ? shapeOrders(sheet.orders || [], catalog) : []
     };
   }
 
@@ -140,18 +266,14 @@
     return out;
   }
 
-  // ---------- Reorder: add every piece of an order to the store cart ----------
-  // Uses a Shopify cart permalink. storefront=true opens the cart page
-  // rather than going straight to checkout.
+  // ---------- Reorder: email the team with the order prefilled ----------
+  // Wholesale orders are placed by the team, so a reorder request goes to them.
   function reorderUrl(order) {
-    const parts = order.items
-      .filter(i => i.variantId)
-      .map(i => i.variantId.split('/').pop() + ':' + i.qty);
-    if (!parts.length) return null;
-    const u = new URL(C.shop.siteUrl + '/cart/' + parts.join(','));
-    u.searchParams.set('storefront', 'true');
-    if (C.wholesaleDiscountCode) u.searchParams.set('discount', C.wholesaleDiscountCode);
-    return u.toString();
+    const lines = order.items.map(i => '- ' + i.title + ' (' + i.sku + ')' + (i.qty ? ' x ' + i.qty : ' x [quantity]'));
+    const subject = 'Reorder request: ' + order.name;
+    const body = 'Hello,\n\nWe would like to reorder the following from ' + order.name + ':\n\n' + lines.join('\n') +
+      '\n\nPlease let us know the next steps.\n\nThank you,';
+    return 'mailto:' + C.shop.contactEmail + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   }
 
   // ---------- Newsletter (Klaviyo client API, public key only) ----------
