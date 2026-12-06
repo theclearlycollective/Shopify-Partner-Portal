@@ -129,3 +129,4 @@ a.row:hover .id{border-bottom-color:var(--ink)}
   .news .frm{flex-direction:column;align-items:stretch}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+

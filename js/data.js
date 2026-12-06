@@ -153,6 +153,7 @@
       const p = catalog[sku] || catalog[aliases[sku]] || null;
       return {
         sku,
+        formSku: aliases[sku] || sku,
         title: l.design || (p ? niceTitle(p.title) : sku),
         size: l.size || '',
         image: p ? p.image : '',
@@ -220,6 +221,8 @@
       company: (onSheet && sheet.store) || addr.company || [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Your shop',
       place: [addr.city, addr.zoneCode].filter(Boolean).join(', '),
       email: c.emailAddress ? c.emailAddress.emailAddress : '',
+      contact: (sheet && sheet.contact) || [c.firstName, c.lastName].filter(Boolean).join(' '),
+      details: (sheet && sheet.details) || {},
       orders: sheet ? shapeOrders(sheet.orders || [], catalog) : []
     };
   }
@@ -276,6 +279,31 @@
     return 'mailto:' + C.shop.contactEmail + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   }
 
+  // Opens the wholesale order form on its review page with this order filled in.
+  // Both sites are on theclearlycollective.github.io, so the hand-off goes
+  // through this browser's storage instead of the address bar.
+  function startReorder(order, buyer) {
+    const d = buyer.details || {};
+    const handoff = {
+      ts: Date.now(),
+      from: order.name,
+      details: {
+        storeName: buyer.company || '',
+        contactName: buyer.contact || '',
+        contactEmail: buyer.email || '',
+        contactPhone: d.phone || '',
+        billingAddress: d.shipTo || '',
+        invoicingContact: d.invoicing || '',
+        carrier: d.carrier || '',
+        serviceLevel: d.serviceLevel || ''
+      },
+      items: order.items.filter(i => i.qty > 0).map(i => ({ sku: i.formSku || i.sku, alt: i.sku, qty: i.qty, name: i.title }))
+    };
+    try { localStorage.setItem('tcc-reorder', JSON.stringify(handoff)); }
+    catch (e) { window.location.href = reorderUrl(order); return; }
+    window.location.href = C.orderFormUrl + (C.orderFormUrl.indexOf('?') < 0 ? '?' : '&') + 'reorder=1';
+  }
+
   // ---------- Newsletter (Klaviyo client API, public key only) ----------
   async function subscribe(email, topics) {
     const n = C.newsletter;
@@ -299,5 +327,5 @@
     if (!r.ok) throw new Error('Signup failed (' + r.status + ').');
   }
 
-  window.PortalData = { loadBuyer, loadDrops, reorderUrl, subscribe };
+  window.PortalData = { loadBuyer, loadDrops, reorderUrl, startReorder, subscribe };
 })();

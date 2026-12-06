@@ -7,7 +7,8 @@
   window.PORTAL_DEMO = {
     buyer: () => ({
       approved: true, tierOverride: null, ordersError: '',
-      company: 'Sample Boutique', place: 'Charleston, SC', email: 'buyer@example.com',
+      company: 'Sample Boutique', place: 'Charleston, SC', email: 'buyer@example.com', contact: 'Sam Sample',
+      details: { phone: '843 555 0100', shipTo: '12 King Street, Charleston, SC 29401', invoicing: '', carrier: 'UPS', serviceLevel: 'Ground' },
       sheetRows: [
         { row: 6, orderId: 'TCC-261201-001', submitted: fmt(3), status: 'Reviewing', pieces: '20', subtotal: '$1,840.00', estimated: fmt(-14),
           lines: [line('TCC-261201-001', 'The DC Scarf', 'DC38', '38" x 38"', 10, 92), line('TCC-261201-001', 'The Hamptons Scarf', 'HAMP38V2', '38" x 38"', 10, 92)] },

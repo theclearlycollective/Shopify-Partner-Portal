@@ -36,7 +36,7 @@
   }
   function reorderButton(o, cls) {
     if (!o.items.length) return '';
-    return '<a class="btn ' + (cls || 's') + '" href="' + esc(window.PortalData.reorderUrl(o)) + '">Request a reorder</a>';
+    return '<button type="button" class="btn ' + (cls || 's') + '" data-act="reorder" data-key="' + esc(o.key) + '">Request a reorder</button>';
   }
   function pastRow(o) {
     return '<div class="row past"><div><div class="id">' + esc(o.name) + '</div><div class="note">' + esc(rowNote(o)) + '</div></div><div>' + statusTag(o) + '</div><div class="acts"><div class="tot">' + money(o.total) + '</div>' + reorderButton(o) + '<a class="link" href="' + orderHref(o) + '">View order</a></div></div>';
@@ -167,7 +167,7 @@
         (dates ? '<dl class="facts">' + dates + '</dl>' : '') +
         '<h3 class="h3">Tracking</h3>' + trk + '<h3 class="h3">Items</h3>' + items +
         '<div class="row total"><div class="id">' + (o.pieces ? pieceText(o.pieces) + ' in this order' : 'Total') + '</div><div></div><div class="tot">' + money(o.total) + '</div></div>' +
-        '<div class="pan"><p class="eye c">Buy again</p><p class="note">Send our team a reorder request with these pieces filled in. We’ll confirm quantities and timing with you.</p>' + reorderButton(o, '') + '</div>';
+        '<div class="pan"><p class="eye c">Buy again</p><p class="note">Opens our wholesale order form with these pieces and your details filled in. Review it, change any quantities, then sign and submit.</p>' + reorderButton(o, '') + '</div>';
     },
     offers() {
       return header('Offers') + '<h1 class="h1">Early access and offers</h1>' + C.offers.map(offerBanner).join('');
@@ -225,6 +225,10 @@
   document.addEventListener('click', e => {
     const a = e.target.closest('[data-act]');
     if (a && a.dataset.act === 'signin') window.PortalAuth.signIn().catch(err => { root.innerHTML = signInPage(err.message); });
+    if (a && a.dataset.act === 'reorder') {
+      const o = state.buyer.orders.find(x => x.key === a.dataset.key);
+      if (o) window.PortalData.startReorder(o, state.buyer);
+    }
     if (a && a.dataset.act === 'signout') { if (C.demoMode) { alert('Sign out is off in demo mode.'); } else window.PortalAuth.signOut(); }
     const t = e.target.closest('[data-tab]');
     if (t) { state.ordersTab = t.dataset.tab; render(); }
