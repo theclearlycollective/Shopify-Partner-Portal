@@ -60,8 +60,7 @@ window.PORTAL_CONFIG = {
   // See README > "Connect the order sheet".
   orders: {
     // Paste the Apps Script web app URL here (ends in /exec).
-    serviceUrl: '',
-    // Show order subtotals and line totals to the partner.
+serviceUrl: 'https://script.google.com/macros/s/AKfycbzLeeI17kSg_-uLn00YK6W9ijjjyDL39Rgh-UKBhJ9kCeqowRkJ5Gk-4Q_wKQibzjUp/exec',    // Show order subtotals and line totals to the partner.
     showOrderTotals: true,
     // Sheet SKU -> Shopify SKU, for any SKU that is written differently in the sheet.
     skuAliases: { NAN38: 'NANB38' }
